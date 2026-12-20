@@ -12,11 +12,23 @@ android {
         applicationId = "com.homedeck.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
+        versionCode = (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1) + 10
         versionName = "2.0-honeycomb"
     }
 
+    signingConfigs {
+        create("homedeck") {
+            storeFile = file("homedeck.keystore")
+            storePassword = "homedeck123"
+            keyAlias = "homedeck"
+            keyPassword = "homedeck123"
+        }
+    }
+
     buildTypes {
+        getByName("debug") {
+            signingConfig = signingConfigs.getByName("homedeck")
+        }
         release {
             isMinifyEnabled = false
         }
