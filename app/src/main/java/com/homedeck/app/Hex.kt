@@ -87,3 +87,29 @@ fun HexCell(
         }
     }
 }
+
+/** Small label-less hex used in the dock. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun DockHex(
+    entry: AppEntry,
+    width: Dp,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .size(width, width * 1.1547f)
+            .clip(HexShape)
+            .background(Brush.verticalGradient(listOf(Color(0x59FFB300), Color(0x33FF6F00))))
+            .border(1.dp, Color(0x99FFC107), HexShape)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Image(
+            bitmap = entry.icon,
+            contentDescription = entry.label,
+            modifier = Modifier.size(width * 0.5f),
+        )
+    }
+}

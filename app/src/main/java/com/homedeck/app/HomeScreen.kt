@@ -3,6 +3,7 @@ package com.homedeck.app
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.widget.Toast
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -23,6 +24,8 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -105,6 +108,9 @@ fun HomeScreen(
     val names = remember { mutableStateMapOf<String, String>().apply { putAll(prefs.loadNames()) } }
     var query by remember { mutableStateOf("") }
     var group by remember { mutableStateOf("All") }
+    val groups = remember { mutableStateMapOf<String, String>().apply { putAll(prefs.loadGroups()) } }
+    val dock = remember { mutableStateListOf<String>().apply { addAll(prefs.loadDock()) } }
+    var moveFor by remember { mutableStateOf<AppEntry?>(null) }
     var menuFor by remember { mutableStateOf<AppEntry?>(null) }
     var renameFor by remember { mutableStateOf<AppEntry?>(null) }
     val listState = rememberLazyListState()
@@ -119,11 +125,13 @@ fun HomeScreen(
             group = "All"
             menuFor = null
             renameFor = null
+            moveFor = null
             listState.scrollToItem(0)
         }
     }
 
     val nameOf: (AppEntry) -> String = { names[it.key] ?: it.label }
+    val groupOf: (AppEntry) -> String = { groups[it.key] ?: it.group }
     val hiddenCount = apps.count { it.key in hidden }
     LaunchedEffect(hiddenCount) {
         if (group == "Hidden" && hiddenCount == 0) group = "All"
@@ -144,19 +152,20 @@ fun HomeScreen(
             "Hidden" to apps.filter { it.key in hidden }.sortedBy { nameOf(it).lowercase() }
         )
         group == "All" -> GROUP_ORDER.mapNotNull { g ->
-            val inGroup = visible.filter { it.group == g }
+            val inGroup = visible.filter { groupOf(it) == g }
             if (inGroup.isEmpty()) null else g to inGroup.sortedBy { nameOf(it).lowercase() }
         }
         else -> listOf(
-            group to visible.filter { it.group == group }.sortedBy { nameOf(it).lowercase() }
+            group to visible.filter { groupOf(it) == group }.sortedBy { nameOf(it).lowercase() }
         )
     }
+    val dockApps = dock.mapNotNull { k -> visible.firstOrNull { it.key == k } }
     val firstHit: AppEntry? = if (q.isNotEmpty()) sections.firstOrNull()?.second?.firstOrNull() else null
 
     val chips = ArrayList<Pair<String, Int>>()
     chips.add("All" to visible.size)
     for (g in GROUP_ORDER) {
-        val n = visible.count { it.group == g }
+        val n = visible.count { groupOf(it) == g }
         if (n > 0) chips.add(g to n)
     }
     if (hiddenCount > 0) chips.add("Hidden" to hiddenCount)
@@ -179,7 +188,11 @@ fun HomeScreen(
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 24.dp),
+                contentPadding = PaddingValues(
+                    start = 12.dp,
+                    end = 12.dp,
+                    bottom = if (dockApps.isEmpty()) 24.dp else 120.dp,
+                ),
             ) {
                 item(key = "clock") { ClockCard() }
                 if (!isDefault) {
@@ -241,11 +254,21 @@ fun HomeScreen(
                     }
                 }
             }
+
+            if (dockApps.isNotEmpty()) {
+                DockBar(
+                    apps = dockApps,
+                    onClick = { launchApp(ctx, it) },
+                    onLongClick = { menuFor = it },
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                )
+            }
         }
     }
 
     menuFor?.let { e ->
         val isHidden = e.key in hidden
+        val inDock = e.key in dock
         AlertDialog(
             onDismissRequest = { menuFor = null },
             containerColor = Panel,
@@ -259,6 +282,21 @@ fun HomeScreen(
                     MenuRow("Rename") {
                         menuFor = null
                         renameFor = e
+                    }
+                    MenuRow(if (inDock) "Remove from dock" else "Add to dock") {
+                        menuFor = null
+                        if (inDock) {
+                            dock.remove(e.key)
+                        } else if (dock.size >= 5) {
+                            Toast.makeText(ctx, "Dock is full (5 apps)", Toast.LENGTH_SHORT).show()
+                        } else {
+                            dock.add(e.key)
+                        }
+                        prefs.saveDock(dock.toList())
+                    }
+                    MenuRow("Move to group") {
+                        menuFor = null
+                        moveFor = e
                     }
                     MenuRow(if (isHidden) "Unhide" else "Hide") {
                         menuFor = null
@@ -277,6 +315,35 @@ fun HomeScreen(
             },
             confirmButton = {
                 TextButton(onClick = { menuFor = null }) { Text("Close", color = Amber) }
+            },
+        )
+    }
+
+    moveFor?.let { e ->
+        AlertDialog(
+            onDismissRequest = { moveFor = null },
+            containerColor = Panel,
+            title = { Text("Move ${nameOf(e)} to", color = Cream) },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    GROUP_ORDER.forEach { g ->
+                        MenuRow(if (groupOf(e) == g) "$g (current)" else g) {
+                            groups[e.key] = g
+                            prefs.setGroup(e.key, g)
+                            moveFor = null
+                        }
+                    }
+                    if (groups.containsKey(e.key)) {
+                        MenuRow("Reset to automatic", Amber) {
+                            groups.remove(e.key)
+                            prefs.setGroup(e.key, null)
+                            moveFor = null
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { moveFor = null }) { Text("Cancel", color = Amber) }
             },
         )
     }
@@ -318,6 +385,30 @@ fun HomeScreen(
                 TextButton(onClick = { renameFor = null }) { Text("Cancel", color = Cream) }
             },
         )
+    }
+}
+
+@Composable
+private fun DockBar(
+    apps: List<AppEntry>,
+    onClick: (AppEntry) -> Unit,
+    onLongClick: (AppEntry) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val pill = RoundedCornerShape(32.dp)
+    Row(
+        modifier = modifier
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .clip(pill)
+            .background(Color(0xB30D0800))
+            .border(1.dp, Color(0x55FFC107), pill)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        apps.forEach { e ->
+            DockHex(e, 52.dp, { onClick(e) }, { onLongClick(e) })
+        }
     }
 }
 

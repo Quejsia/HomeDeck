@@ -114,6 +114,29 @@ class Prefs(ctx: Context) {
         return out
     }
 
+    fun loadGroups(): Map<String, String> {
+        val out = HashMap<String, String>()
+        for ((k, v) in sp.all) {
+            if (k.startsWith("gr:") && v != null) out[k.removePrefix("gr:")] = v.toString()
+        }
+        return out
+    }
+
+    fun setGroup(key: String, group: String?) {
+        val editor = sp.edit()
+        if (group.isNullOrBlank()) editor.remove("gr:$key") else editor.putString("gr:$key", group)
+        editor.apply()
+    }
+
+    fun loadDock(): List<String> {
+        val raw = sp.getString("dock", "") ?: ""
+        return if (raw.isEmpty()) emptyList() else raw.split("|")
+    }
+
+    fun saveDock(items: List<String>) {
+        sp.edit().putString("dock", items.joinToString("|")).apply()
+    }
+
     fun setName(key: String, name: String?) {
         val editor = sp.edit()
         if (name.isNullOrBlank()) editor.remove("rn:$key") else editor.putString("rn:$key", name.trim())
