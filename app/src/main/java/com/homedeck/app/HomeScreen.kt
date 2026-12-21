@@ -796,7 +796,7 @@ private fun SettingsDialog(
     AlertDialog(
         onDismissRequest = onClose,
         containerColor = Panel,
-        title = { Text("HomeDeck settings", color = Cream) },
+        title = { Text("HomeDeck settings  ·  v2.2", color = Cream) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 SettingsLabel("Hex size")
