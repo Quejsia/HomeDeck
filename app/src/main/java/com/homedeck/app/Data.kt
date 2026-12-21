@@ -165,6 +165,14 @@ class Prefs(ctx: Context) {
         get() = sp.getBoolean("showInfo", true)
         set(v) { sp.edit().putBoolean("showInfo", v).apply() }
 
+    var onboarded: Boolean
+        get() = sp.getBoolean("onboarded", false)
+        set(v) { sp.edit().putBoolean("onboarded", v).apply() }
+
+    var startupAnim: Boolean
+        get() = sp.getBoolean("startupAnim", true)
+        set(v) { sp.edit().putBoolean("startupAnim", v).apply() }
+
     var chargeAnim: Boolean
         get() = sp.getBoolean("chargeAnim", true)
         set(v) { sp.edit().putBoolean("chargeAnim", v).apply() }
@@ -183,6 +191,7 @@ class Prefs(ctx: Context) {
         o.put("doubleTapLock", doubleTapLock)
         o.put("showInfo", showInfo)
         o.put("chargeAnim", chargeAnim)
+        o.put("startupAnim", startupAnim)
         return o.toString(2)
     }
 
@@ -220,6 +229,7 @@ class Prefs(ctx: Context) {
             e.putBoolean("doubleTapLock", o.optBoolean("doubleTapLock", false))
             e.putBoolean("showInfo", o.optBoolean("showInfo", true))
             e.putBoolean("chargeAnim", o.optBoolean("chargeAnim", true))
+            e.putBoolean("startupAnim", o.optBoolean("startupAnim", true))
             e.apply()
             true
         } catch (ex: Exception) {

@@ -141,6 +141,10 @@ fun HomeScreen(
     var showInfo by remember { mutableStateOf(prefs.showInfo) }
     var showSettings by remember { mutableStateOf(false) }
     var chargeAnim by remember { mutableStateOf(prefs.chargeAnim) }
+    var startupAnim by remember { mutableStateOf(prefs.startupAnim) }
+    var showSplash by remember { mutableStateOf(prefs.startupAnim && !StartupState.splashShown) }
+    var showOnboarding by remember { mutableStateOf(!prefs.onboarded) }
+    LaunchedEffect(Unit) { StartupState.splashShown = true }
     val charge = rememberChargeState()
     var showCharge by remember { mutableStateOf(false) }
     LaunchedEffect(charge.plugEvent) {
@@ -189,6 +193,7 @@ fun HomeScreen(
                 swipeDown = prefs.swipeDown
                 showInfo = prefs.showInfo
                 chargeAnim = prefs.chargeAnim
+                startupAnim = prefs.startupAnim
                 Toast.makeText(ctx, "Backup restored", Toast.LENGTH_SHORT).show()
             } else {
                 Toast.makeText(ctx, "That is not a HomeDeck backup", Toast.LENGTH_SHORT).show()
@@ -403,6 +408,26 @@ fun HomeScreen(
         if (showCharge) {
             ChargeOverlay(charge.percent)
         }
+
+        if (showOnboarding && loaded && !showSplash) {
+            Onboarding(
+                apps = apps,
+                initialSelected = dock.toList(),
+                isDefault = isDefault,
+                onSetDefault = onSetDefault,
+                onFinish = { keys ->
+                    dock.clear()
+                    dock.addAll(keys)
+                    prefs.saveDock(dock.toList())
+                    prefs.onboarded = true
+                    showOnboarding = false
+                },
+            )
+        }
+
+        if (showSplash) {
+            StartupSplash(onFinished = { showSplash = false })
+        }
     }
 
     if (showSettings) {
@@ -412,6 +437,7 @@ fun HomeScreen(
             swipeDown = swipeDown,
             showInfo = showInfo,
             chargeAnim = chargeAnim,
+            startupAnim = startupAnim,
             onSize = {
                 sizeIdx = it
                 prefs.hexSize = it
@@ -432,6 +458,14 @@ fun HomeScreen(
             onChargeAnim = {
                 chargeAnim = it
                 prefs.chargeAnim = it
+            },
+            onStartupAnim = {
+                startupAnim = it
+                prefs.startupAnim = it
+            },
+            onReplay = {
+                showSettings = false
+                showOnboarding = true
             },
             onBackup = { exportLauncher.launch("homedeck-backup.json") },
             onRestore = { importLauncher.launch(arrayOf("*/*")) },
@@ -788,11 +822,14 @@ private fun SettingsDialog(
     swipeDown: Boolean,
     showInfo: Boolean,
     chargeAnim: Boolean,
+    startupAnim: Boolean,
     onSize: (Int) -> Unit,
     onTheme: (Int) -> Unit,
     onSwipe: (Boolean) -> Unit,
     onInfo: (Boolean) -> Unit,
     onChargeAnim: (Boolean) -> Unit,
+    onStartupAnim: (Boolean) -> Unit,
+    onReplay: () -> Unit,
     onBackup: () -> Unit,
     onRestore: () -> Unit,
     onWallpaper: () -> Unit,
@@ -838,6 +875,8 @@ private fun SettingsDialog(
                 SettingsLabel("Home info")
                 ToggleRow("Show battery and next event", showInfo, onInfo)
                 ToggleRow("Charging animation", chargeAnim, onChargeAnim)
+                ToggleRow("Startup animation", startupAnim, onStartupAnim)
+                TextButton(onClick = onReplay) { Text("Replay welcome", color = Amber) }
 
                 SettingsLabel("Backup")
                 Row {
