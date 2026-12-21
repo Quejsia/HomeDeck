@@ -2,8 +2,29 @@ package com.homedeck.app
 
 import android.content.Context
 import android.content.Intent
+import android.Manifest
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Switch
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Velocity
+import androidx.core.app.NotificationManagerCompat
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.time.Instant
+import java.time.ZoneId
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -115,6 +136,91 @@ fun HomeScreen(
     var renameFor by remember { mutableStateOf<AppEntry?>(null) }
     val listState = rememberLazyListState()
 
+    var sizeIdx by remember { mutableIntStateOf(prefs.hexSize) }
+    var themeIdx by remember { mutableIntStateOf(prefs.themeIndex) }
+    var swipeDown by remember { mutableStateOf(prefs.swipeDown) }
+    var doubleTapLock by remember { mutableStateOf(prefs.doubleTapLock) }
+    var showInfo by remember { mutableStateOf(prefs.showInfo) }
+    var showSettings by remember { mutableStateOf(false) }
+    var calTick by remember { mutableIntStateOf(0) }
+
+    val calLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        calTick++
+    }
+    val exportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            try {
+                ctx.contentResolver.openOutputStream(uri)?.use { it.write(prefs.exportJson().toByteArray()) }
+                Toast.makeText(ctx, "Backup saved", Toast.LENGTH_SHORT).show()
+            } catch (ex: Exception) {
+                Toast.makeText(ctx, "Backup failed", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            val text = try {
+                ctx.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+            } catch (ex: Exception) {
+                null
+            }
+            if (text != null && prefs.importJson(text)) {
+                hidden.clear()
+                hidden.addAll(prefs.loadHidden())
+                names.clear()
+                names.putAll(prefs.loadNames())
+                groups.clear()
+                groups.putAll(prefs.loadGroups())
+                dock.clear()
+                dock.addAll(prefs.loadDock())
+                sizeIdx = prefs.hexSize
+                themeIdx = prefs.themeIndex
+                Palette.accent = ThemeColors[themeIdx.coerceIn(0, ThemeColors.lastIndex)]
+                swipeDown = prefs.swipeDown
+                doubleTapLock = prefs.doubleTapLock
+                showInfo = prefs.showInfo
+                Toast.makeText(ctx, "Backup restored", Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(ctx, "That is not a HomeDeck backup", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    val swipeState = rememberUpdatedState(swipeDown)
+    val doubleTapState = rememberUpdatedState(doubleTapLock)
+    val pullConnection = remember {
+        object : NestedScrollConnection {
+            var pulled = 0f
+
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (available.y < 0f) pulled = 0f
+                return Offset.Zero
+            }
+
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource,
+            ): Offset {
+                if (source == NestedScrollSource.UserInput && available.y > 0f) {
+                    pulled += available.y
+                    if (pulled > 220f) {
+                        pulled = 0f
+                        if (swipeState.value) expandNotifications(ctx)
+                    }
+                }
+                return Offset.Zero
+            }
+
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                pulled = 0f
+                return Velocity.Zero
+            }
+        }
+    }
+
     LaunchedEffect(reload) {
         apps = loadApps(ctx)
         loaded = true
@@ -169,11 +275,17 @@ fun HomeScreen(
         if (n > 0) chips.add(g to n)
     }
     if (hiddenCount > 0) chips.add("Hidden" to hiddenCount)
+    chips.add("Settings" to -1)
 
     Box(
         Modifier
             .fillMaxSize()
-            .background(Brush.verticalGradient(listOf(Color(0x990D0800), Color(0xD90D0800))))
+            .pointerInput(Unit) {
+                detectTapGestures(onDoubleTap = {
+                    if (doubleTapState.value) lockScreen(ctx)
+                })
+            }
+            .background(Brush.verticalGradient(listOf(Color(0x99090806), Color(0xD9090806))))
     ) {
         BoxWithConstraints(
             Modifier
@@ -181,13 +293,20 @@ fun HomeScreen(
                 .statusBarsPadding()
                 .navigationBarsPadding()
         ) {
-            val cols = maxOf(4, (maxWidth.value / 88f).toInt())
+            val targetW = when (sizeIdx) {
+                0 -> 76f
+                2 -> 108f
+                else -> 88f
+            }
+            val cols = maxOf(3, (maxWidth.value / targetW).toInt())
             val cellW = (maxWidth - 24.dp) / (cols + 0.5f) - 0.2.dp
             val cellH = cellW * 1.1547f
 
             LazyColumn(
                 state = listState,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .nestedScroll(pullConnection),
                 contentPadding = PaddingValues(
                     start = 12.dp,
                     end = 12.dp,
@@ -195,6 +314,14 @@ fun HomeScreen(
                 ),
             ) {
                 item(key = "clock") { ClockCard() }
+                if (showInfo) {
+                    item(key = "info") {
+                        InfoLine(
+                            calTick = calTick,
+                            onRequestCalendar = { calLauncher.launch(Manifest.permission.READ_CALENDAR) },
+                        )
+                    }
+                }
                 if (!isDefault) {
                     item(key = "banner") { SetDefaultBanner(onSetDefault) }
                 }
@@ -215,8 +342,12 @@ fun HomeScreen(
                         chips = chips,
                         selected = if (q.isNotEmpty()) "" else group,
                         onSelect = {
-                            group = it
-                            query = ""
+                            if (it == "Settings") {
+                                showSettings = true
+                            } else {
+                                group = it
+                                query = ""
+                            }
                         },
                     )
                 }
@@ -243,6 +374,7 @@ fun HomeScreen(
                                             cellWidth = cellW,
                                             onClick = { launchApp(ctx, e) },
                                             onLongClick = { menuFor = e },
+                                            badge = BadgeCounts.counts[e.pkg] ?: 0,
                                         )
                                     }
                                 }
@@ -264,6 +396,43 @@ fun HomeScreen(
                 )
             }
         }
+    }
+
+    if (showSettings) {
+        SettingsDialog(
+            sizeIdx = sizeIdx,
+            themeIdx = themeIdx,
+            swipeDown = swipeDown,
+            doubleTapLock = doubleTapLock,
+            showInfo = showInfo,
+            onSize = {
+                sizeIdx = it
+                prefs.hexSize = it
+            },
+            onTheme = {
+                themeIdx = it
+                Palette.accent = ThemeColors[it]
+                prefs.themeIndex = it
+            },
+            onSwipe = {
+                swipeDown = it
+                prefs.swipeDown = it
+            },
+            onDoubleTap = { on ->
+                doubleTapLock = on
+                prefs.doubleTapLock = on
+                if (on && GestureService.instance == null) openAccessibility(ctx)
+            },
+            onInfo = {
+                showInfo = it
+                prefs.showInfo = it
+            },
+            onBadges = { openNotificationAccess(ctx) },
+            onBackup = { exportLauncher.launch("homedeck-backup.json") },
+            onRestore = { importLauncher.launch(arrayOf("*/*")) },
+            onWallpaper = { openWallpaper(ctx) },
+            onClose = { showSettings = false },
+        )
     }
 
     menuFor?.let { e ->
@@ -363,7 +532,7 @@ fun HomeScreen(
                         focusedTextColor = Cream,
                         unfocusedTextColor = Cream,
                         focusedBorderColor = Amber,
-                        unfocusedBorderColor = Color(0x80FFC107),
+                        unfocusedBorderColor = Amber.copy(alpha = 0.5f),
                         cursorColor = Amber,
                     ),
                 )
@@ -400,8 +569,8 @@ private fun DockBar(
         modifier = modifier
             .padding(horizontal = 16.dp, vertical = 8.dp)
             .clip(pill)
-            .background(Color(0xB30D0800))
-            .border(1.dp, Color(0x55FFC107), pill)
+            .background(Color(0xB3090806))
+            .border(1.dp, Amber.copy(alpha = 0.35f), pill)
             .padding(horizontal = 12.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -456,7 +625,7 @@ private fun ChipsRow(chips: List<Pair<String, Int>>, selected: String, onSelect:
         items(chips, key = { it.first }) { chip ->
             val sel = chip.first == selected
             Text(
-                text = "${chip.first} ${chip.second}",
+                text = if (chip.second < 0) chip.first else "${chip.first} ${chip.second}",
                 color = if (sel) Hive else Cream,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Medium,
@@ -516,7 +685,7 @@ private fun SetDefaultBanner(onClick: () -> Unit) {
             .fillMaxWidth()
             .padding(vertical = 6.dp)
             .clip(RoundedCornerShape(16.dp))
-            .background(Color(0x33FFB300))
+            .background(Amber.copy(alpha = 0.2f))
             .clickable(onClick = onClick)
             .padding(14.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -582,5 +751,194 @@ private fun HiveDecor() {
                 .clip(HexShape)
                 .background(Amber.copy(alpha = 0.55f))
         )
+    }
+}
+
+@Composable
+private fun PickChip(text: String, selected: Boolean, onClick: () -> Unit) {
+    Text(
+        text = text,
+        color = if (selected) Hive else Cream,
+        fontSize = 13.sp,
+        fontWeight = FontWeight.Medium,
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(if (selected) Amber else Color(0x33FFFFFF))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+    )
+}
+
+@Composable
+private fun ToggleRow(text: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(text, color = Cream, fontSize = 15.sp, modifier = Modifier.weight(1f))
+        Switch(checked = checked, onCheckedChange = onChange)
+    }
+}
+
+@Composable
+private fun SettingsLabel(text: String) {
+    Text(
+        text = text.uppercase(),
+        color = Amber,
+        fontSize = 11.sp,
+        fontWeight = FontWeight.Bold,
+        letterSpacing = 1.5.sp,
+        modifier = Modifier.padding(top = 16.dp, bottom = 8.dp),
+    )
+}
+
+@Composable
+private fun SettingsDialog(
+    sizeIdx: Int,
+    themeIdx: Int,
+    swipeDown: Boolean,
+    doubleTapLock: Boolean,
+    showInfo: Boolean,
+    onSize: (Int) -> Unit,
+    onTheme: (Int) -> Unit,
+    onSwipe: (Boolean) -> Unit,
+    onDoubleTap: (Boolean) -> Unit,
+    onInfo: (Boolean) -> Unit,
+    onBadges: () -> Unit,
+    onBackup: () -> Unit,
+    onRestore: () -> Unit,
+    onWallpaper: () -> Unit,
+    onClose: () -> Unit,
+) {
+    val ctx = LocalContext.current
+    val badgesOn = NotificationManagerCompat.getEnabledListenerPackages(ctx).contains(ctx.packageName)
+    val gesturesOn = GestureService.instance != null
+    AlertDialog(
+        onDismissRequest = onClose,
+        containerColor = Panel,
+        title = { Text("HomeDeck settings", color = Cream) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                SettingsLabel("Hex size")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("Small", "Medium", "Large").forEachIndexed { i, n ->
+                        PickChip(n, sizeIdx == i) { onSize(i) }
+                    }
+                }
+
+                SettingsLabel("Color")
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    ThemeColors.forEachIndexed { i, c ->
+                        val ring = if (themeIdx == i) Modifier.border(3.dp, Cream, CircleShape) else Modifier
+                        Box(
+                            Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(c)
+                                .then(ring)
+                                .clickable { onTheme(i) }
+                        )
+                    }
+                }
+
+                SettingsLabel("Gestures")
+                ToggleRow("Swipe down for notifications", swipeDown, onSwipe)
+                ToggleRow("Double-tap to lock screen", doubleTapLock, onDoubleTap)
+                if ((doubleTapLock || swipeDown) && !gesturesOn) {
+                    Text(
+                        text = "Lock screen needs HomeDeck turned on in Accessibility settings.",
+                        color = Color(0xB3FFF3D6),
+                        fontSize = 12.sp,
+                    )
+                    TextButton(onClick = { openAccessibility(ctx) }) {
+                        Text("Open Accessibility settings", color = Amber)
+                    }
+                }
+
+                SettingsLabel("Home info")
+                ToggleRow("Show battery and next event", showInfo, onInfo)
+
+                SettingsLabel("App badges")
+                if (badgesOn) {
+                    Text("Notification badges are on.", color = Cream, fontSize = 14.sp)
+                } else {
+                    Text(
+                        text = "Show unread counts on apps. Needs notification access.",
+                        color = Color(0xB3FFF3D6),
+                        fontSize = 12.sp,
+                    )
+                    TextButton(onClick = onBadges) { Text("Enable badges", color = Amber) }
+                }
+
+                SettingsLabel("Backup")
+                Row {
+                    TextButton(onClick = onBackup) { Text("Save backup", color = Amber) }
+                    TextButton(onClick = onRestore) { Text("Restore", color = Amber) }
+                }
+
+                SettingsLabel("Wallpaper")
+                TextButton(onClick = onWallpaper) { Text("Change wallpaper", color = Amber) }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onClose) { Text("Done", color = Amber) }
+        },
+    )
+}
+
+@Composable
+private fun InfoPill(text: String, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null) {
+    val base = modifier
+        .clip(RoundedCornerShape(50))
+        .background(Amber.copy(alpha = 0.18f))
+    Text(
+        text = text,
+        color = Cream,
+        fontSize = 12.sp,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = (if (onClick != null) base.clickable(onClick = onClick) else base)
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+    )
+}
+
+@Composable
+private fun InfoLine(calTick: Int, onRequestCalendar: () -> Unit) {
+    val ctx = LocalContext.current
+    var battery by remember { mutableStateOf<BatteryInfo?>(null) }
+    var event by remember { mutableStateOf<NextEvent?>(null) }
+    val hasCal = hasCalendarPermission(ctx)
+
+    LaunchedEffect(calTick) {
+        while (true) {
+            battery = readBattery(ctx)
+            event = withContext(Dispatchers.IO) { readNextEvent(ctx) }
+            delay(30_000)
+        }
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp, vertical = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        battery?.let {
+            InfoPill(if (it.charging) "${it.percent}% charging" else "${it.percent}% battery")
+        }
+        val ev = event
+        if (!hasCal) {
+            InfoPill("Show next event", onClick = onRequestCalendar)
+        } else if (ev != null) {
+            val time = DateTimeFormatter.ofPattern("h:mm a")
+                .withZone(ZoneId.systemDefault())
+                .format(Instant.ofEpochMilli(ev.begin))
+            InfoPill("$time  ${ev.title}", modifier = Modifier.weight(1f, fill = false))
+        } else {
+            InfoPill("No events soon")
+        }
     }
 }

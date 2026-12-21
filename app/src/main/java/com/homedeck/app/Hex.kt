@@ -11,7 +11,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.GenericShape
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -50,6 +52,7 @@ fun HexCell(
     cellWidth: Dp,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
+    badge: Int = 0,
 ) {
     val cellHeight = cellWidth * 1.1547f
     Box(
@@ -63,8 +66,8 @@ fun HexCell(
             .size(cellWidth, cellHeight)
             .padding(2.dp)
             .clip(HexShape)
-            .background(Brush.verticalGradient(listOf(Color(0x40FFB300), Color(0x1FFF6F00))))
-            .border(1.dp, Color(0x70FFC107), HexShape)
+            .background(Brush.verticalGradient(listOf(Amber.copy(alpha = 0.25f), Amber.copy(alpha = 0.1f))))
+            .border(1.dp, Amber.copy(alpha = 0.45f), HexShape)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick),
         contentAlignment = Alignment.Center,
     ) {
@@ -85,6 +88,24 @@ fun HexCell(
                 modifier = Modifier.padding(horizontal = 8.dp),
             )
         }
+        if (badge > 0) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 18.dp, end = 12.dp)
+                    .size(16.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFFFF5252)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = if (badge > 99) "99" else badge.toString(),
+                    color = Color.White,
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+        }
     }
 }
 
@@ -101,8 +122,8 @@ fun DockHex(
         modifier = Modifier
             .size(width, width * 1.1547f)
             .clip(HexShape)
-            .background(Brush.verticalGradient(listOf(Color(0x59FFB300), Color(0x33FF6F00))))
-            .border(1.dp, Color(0x99FFC107), HexShape)
+            .background(Brush.verticalGradient(listOf(Amber.copy(alpha = 0.35f), Amber.copy(alpha = 0.2f))))
+            .border(1.dp, Amber.copy(alpha = 0.6f), HexShape)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick),
         contentAlignment = Alignment.Center,
     ) {

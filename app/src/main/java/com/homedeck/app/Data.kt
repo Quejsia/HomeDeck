@@ -8,8 +8,16 @@ import android.os.Process
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.graphics.drawable.toBitmap
+import androidx.compose.runtime.mutableStateMapOf
 import kotlinx.coroutines.Dispatchers
+import org.json.JSONArray
+import org.json.JSONObject
 import kotlinx.coroutines.withContext
+
+/** Unread notification counts per package, filled by BadgeService. */
+object BadgeCounts {
+    val counts = mutableStateMapOf<String, Int>()
+}
 
 val GROUP_ORDER = listOf("Social", "Games", "Media", "Work", "Money", "Tools", "Other")
 
@@ -135,6 +143,82 @@ class Prefs(ctx: Context) {
 
     fun saveDock(items: List<String>) {
         sp.edit().putString("dock", items.joinToString("|")).apply()
+    }
+
+    var hexSize: Int
+        get() = sp.getInt("hexSize", 1)
+        set(v) { sp.edit().putInt("hexSize", v).apply() }
+
+    var themeIndex: Int
+        get() = sp.getInt("themeIndex", 0)
+        set(v) { sp.edit().putInt("themeIndex", v).apply() }
+
+    var swipeDown: Boolean
+        get() = sp.getBoolean("swipeDown", true)
+        set(v) { sp.edit().putBoolean("swipeDown", v).apply() }
+
+    var doubleTapLock: Boolean
+        get() = sp.getBoolean("doubleTapLock", false)
+        set(v) { sp.edit().putBoolean("doubleTapLock", v).apply() }
+
+    var showInfo: Boolean
+        get() = sp.getBoolean("showInfo", true)
+        set(v) { sp.edit().putBoolean("showInfo", v).apply() }
+
+    fun exportJson(): String {
+        val o = JSONObject()
+        o.put("app", "HomeDeck")
+        o.put("version", 1)
+        o.put("hidden", JSONArray(loadHidden().toList()))
+        o.put("dock", JSONArray(loadDock()))
+        o.put("names", JSONObject(loadNames()))
+        o.put("groups", JSONObject(loadGroups()))
+        o.put("hexSize", hexSize)
+        o.put("themeIndex", themeIndex)
+        o.put("swipeDown", swipeDown)
+        o.put("doubleTapLock", doubleTapLock)
+        o.put("showInfo", showInfo)
+        return o.toString(2)
+    }
+
+    fun importJson(text: String): Boolean {
+        return try {
+            val o = JSONObject(text)
+            if (o.optString("app") != "HomeDeck") return false
+            val e = sp.edit()
+            for (k in sp.all.keys) {
+                if (k.startsWith("rn:") || k.startsWith("gr:")) e.remove(k)
+            }
+            val names = o.optJSONObject("names")
+            if (names != null) {
+                for (k in names.keys()) e.putString("rn:$k", names.getString(k))
+            }
+            val groups = o.optJSONObject("groups")
+            if (groups != null) {
+                for (k in groups.keys()) e.putString("gr:$k", groups.getString(k))
+            }
+            val hidden = HashSet<String>()
+            val hArr = o.optJSONArray("hidden")
+            if (hArr != null) {
+                for (i in 0 until hArr.length()) hidden.add(hArr.getString(i))
+            }
+            e.putStringSet("hidden", hidden)
+            val dock = ArrayList<String>()
+            val dArr = o.optJSONArray("dock")
+            if (dArr != null) {
+                for (i in 0 until dArr.length()) dock.add(dArr.getString(i))
+            }
+            e.putString("dock", dock.joinToString("|"))
+            e.putInt("hexSize", o.optInt("hexSize", 1))
+            e.putInt("themeIndex", o.optInt("themeIndex", 0))
+            e.putBoolean("swipeDown", o.optBoolean("swipeDown", true))
+            e.putBoolean("doubleTapLock", o.optBoolean("doubleTapLock", false))
+            e.putBoolean("showInfo", o.optBoolean("showInfo", true))
+            e.apply()
+            true
+        } catch (ex: Exception) {
+            false
+        }
     }
 
     fun setName(key: String, name: String?) {

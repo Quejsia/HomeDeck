@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">HomeDeck</string>
+    <string name="gesture_service_desc">Lets HomeDeck open the notification shade and lock the screen with gestures. It does not read your screen.</string>
 </resources>
