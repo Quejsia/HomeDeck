@@ -836,10 +836,20 @@ private fun SettingsDialog(
     onClose: () -> Unit,
 ) {
     val ctx = LocalContext.current
+    val version = try {
+        ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: ""
+    } catch (ex: Exception) {
+        ""
+    }
     AlertDialog(
         onDismissRequest = onClose,
         containerColor = Panel,
-        title = { Text("HomeDeck settings  ·  v2.2", color = Cream) },
+        title = {
+            Column {
+                Text("HomeDeck settings", color = Cream)
+                Text("Version $version", color = Color(0xB3FFF3D6), fontSize = 13.sp)
+            }
+        },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 SettingsLabel("Hex size")
