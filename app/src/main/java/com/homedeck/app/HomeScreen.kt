@@ -140,6 +140,16 @@ fun HomeScreen(
     var swipeDown by remember { mutableStateOf(prefs.swipeDown) }
     var showInfo by remember { mutableStateOf(prefs.showInfo) }
     var showSettings by remember { mutableStateOf(false) }
+    var chargeAnim by remember { mutableStateOf(prefs.chargeAnim) }
+    val charge = rememberChargeState()
+    var showCharge by remember { mutableStateOf(false) }
+    LaunchedEffect(charge.plugEvent) {
+        if (charge.plugEvent > 0 && chargeAnim) {
+            showCharge = true
+            delay(2500)
+            showCharge = false
+        }
+    }
     var calTick by remember { mutableIntStateOf(0) }
 
     val calLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
@@ -178,6 +188,7 @@ fun HomeScreen(
                 Palette.accent = ThemeColors[themeIdx.coerceIn(0, ThemeColors.lastIndex)]
                 swipeDown = prefs.swipeDown
                 showInfo = prefs.showInfo
+                chargeAnim = prefs.chargeAnim
                 Toast.makeText(ctx, "Backup restored", Toast.LENGTH_SHORT).show()
             } else {
                 Toast.makeText(ctx, "That is not a HomeDeck backup", Toast.LENGTH_SHORT).show()
@@ -304,11 +315,13 @@ fun HomeScreen(
                     bottom = if (dockApps.isEmpty()) 24.dp else 120.dp,
                 ),
             ) {
-                item(key = "clock") { ClockCard() }
+                item(key = "clock") { ClockCard(charge.percent, charge.charging) }
                 if (showInfo) {
                     item(key = "info") {
                         InfoLine(
                             calTick = calTick,
+                            percent = charge.percent,
+                            charging = charge.charging,
                             onRequestCalendar = { calLauncher.launch(Manifest.permission.READ_CALENDAR) },
                         )
                     }
@@ -386,6 +399,10 @@ fun HomeScreen(
                 )
             }
         }
+
+        if (showCharge) {
+            ChargeOverlay(charge.percent)
+        }
     }
 
     if (showSettings) {
@@ -394,6 +411,7 @@ fun HomeScreen(
             themeIdx = themeIdx,
             swipeDown = swipeDown,
             showInfo = showInfo,
+            chargeAnim = chargeAnim,
             onSize = {
                 sizeIdx = it
                 prefs.hexSize = it
@@ -410,6 +428,10 @@ fun HomeScreen(
             onInfo = {
                 showInfo = it
                 prefs.showInfo = it
+            },
+            onChargeAnim = {
+                chargeAnim = it
+                prefs.chargeAnim = it
             },
             onBackup = { exportLauncher.launch("homedeck-backup.json") },
             onRestore = { importLauncher.launch(arrayOf("*/*")) },
@@ -684,7 +706,7 @@ private fun SetDefaultBanner(onClick: () -> Unit) {
 }
 
 @Composable
-private fun ClockCard() {
+private fun ClockCard(percent: Int, charging: Boolean) {
     var now by remember { mutableStateOf(LocalDateTime.now()) }
     LaunchedEffect(Unit) {
         while (true) {
@@ -715,25 +737,7 @@ private fun ClockCard() {
             }
             Text(date, color = Amber, fontSize = 16.sp, fontWeight = FontWeight.Medium)
         }
-        HiveDecor()
-    }
-}
-
-@Composable
-private fun HiveDecor() {
-    val w = 26.dp
-    val h = 30.dp
-    val line = Amber.copy(alpha = 0.7f)
-    Box(Modifier.size(52.dp, 53.dp)) {
-        Box(Modifier.offset(0.dp, 0.dp).size(w, h).border(1.5.dp, line, HexShape))
-        Box(Modifier.offset(26.dp, 0.dp).size(w, h).border(1.5.dp, line, HexShape))
-        Box(
-            Modifier
-                .offset(13.dp, 22.5.dp)
-                .size(w, h)
-                .clip(HexShape)
-                .background(Amber.copy(alpha = 0.55f))
-        )
+        HoneyGauge(percent, charging)
     }
 }
 
@@ -783,10 +787,12 @@ private fun SettingsDialog(
     themeIdx: Int,
     swipeDown: Boolean,
     showInfo: Boolean,
+    chargeAnim: Boolean,
     onSize: (Int) -> Unit,
     onTheme: (Int) -> Unit,
     onSwipe: (Boolean) -> Unit,
     onInfo: (Boolean) -> Unit,
+    onChargeAnim: (Boolean) -> Unit,
     onBackup: () -> Unit,
     onRestore: () -> Unit,
     onWallpaper: () -> Unit,
@@ -831,6 +837,7 @@ private fun SettingsDialog(
 
                 SettingsLabel("Home info")
                 ToggleRow("Show battery and next event", showInfo, onInfo)
+                ToggleRow("Charging animation", chargeAnim, onChargeAnim)
 
                 SettingsLabel("Backup")
                 Row {
@@ -865,15 +872,19 @@ private fun InfoPill(text: String, modifier: Modifier = Modifier, onClick: (() -
 }
 
 @Composable
-private fun InfoLine(calTick: Int, onRequestCalendar: () -> Unit) {
+private fun InfoLine(
+    calTick: Int,
+    percent: Int,
+    charging: Boolean,
+    onRequestCalendar: () -> Unit,
+) {
     val ctx = LocalContext.current
-    var battery by remember { mutableStateOf<BatteryInfo?>(null) }
+    val battery = if (percent >= 0) BatteryInfo(percent, charging) else null
     var event by remember { mutableStateOf<NextEvent?>(null) }
     val hasCal = hasCalendarPermission(ctx)
 
     LaunchedEffect(calTick) {
         while (true) {
-            battery = readBattery(ctx)
             event = withContext(Dispatchers.IO) { readNextEvent(ctx) }
             delay(30_000)
         }

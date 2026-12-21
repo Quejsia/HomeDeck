@@ -165,6 +165,10 @@ class Prefs(ctx: Context) {
         get() = sp.getBoolean("showInfo", true)
         set(v) { sp.edit().putBoolean("showInfo", v).apply() }
 
+    var chargeAnim: Boolean
+        get() = sp.getBoolean("chargeAnim", true)
+        set(v) { sp.edit().putBoolean("chargeAnim", v).apply() }
+
     fun exportJson(): String {
         val o = JSONObject()
         o.put("app", "HomeDeck")
@@ -178,6 +182,7 @@ class Prefs(ctx: Context) {
         o.put("swipeDown", swipeDown)
         o.put("doubleTapLock", doubleTapLock)
         o.put("showInfo", showInfo)
+        o.put("chargeAnim", chargeAnim)
         return o.toString(2)
     }
 
@@ -214,6 +219,7 @@ class Prefs(ctx: Context) {
             e.putBoolean("swipeDown", o.optBoolean("swipeDown", true))
             e.putBoolean("doubleTapLock", o.optBoolean("doubleTapLock", false))
             e.putBoolean("showInfo", o.optBoolean("showInfo", true))
+            e.putBoolean("chargeAnim", o.optBoolean("chargeAnim", true))
             e.apply()
             true
         } catch (ex: Exception) {
