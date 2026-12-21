@@ -20,7 +20,6 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Velocity
-import androidx.core.app.NotificationManagerCompat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.time.Instant
@@ -139,7 +138,6 @@ fun HomeScreen(
     var sizeIdx by remember { mutableIntStateOf(prefs.hexSize) }
     var themeIdx by remember { mutableIntStateOf(prefs.themeIndex) }
     var swipeDown by remember { mutableStateOf(prefs.swipeDown) }
-    var doubleTapLock by remember { mutableStateOf(prefs.doubleTapLock) }
     var showInfo by remember { mutableStateOf(prefs.showInfo) }
     var showSettings by remember { mutableStateOf(false) }
     var calTick by remember { mutableIntStateOf(0) }
@@ -179,7 +177,6 @@ fun HomeScreen(
                 themeIdx = prefs.themeIndex
                 Palette.accent = ThemeColors[themeIdx.coerceIn(0, ThemeColors.lastIndex)]
                 swipeDown = prefs.swipeDown
-                doubleTapLock = prefs.doubleTapLock
                 showInfo = prefs.showInfo
                 Toast.makeText(ctx, "Backup restored", Toast.LENGTH_SHORT).show()
             } else {
@@ -189,7 +186,6 @@ fun HomeScreen(
     }
 
     val swipeState = rememberUpdatedState(swipeDown)
-    val doubleTapState = rememberUpdatedState(doubleTapLock)
     val pullConnection = remember {
         object : NestedScrollConnection {
             var pulled = 0f
@@ -280,11 +276,6 @@ fun HomeScreen(
     Box(
         Modifier
             .fillMaxSize()
-            .pointerInput(Unit) {
-                detectTapGestures(onDoubleTap = {
-                    if (doubleTapState.value) lockScreen(ctx)
-                })
-            }
             .background(Brush.verticalGradient(listOf(Color(0x99090806), Color(0xD9090806))))
     ) {
         BoxWithConstraints(
@@ -374,7 +365,6 @@ fun HomeScreen(
                                             cellWidth = cellW,
                                             onClick = { launchApp(ctx, e) },
                                             onLongClick = { menuFor = e },
-                                            badge = BadgeCounts.counts[e.pkg] ?: 0,
                                         )
                                     }
                                 }
@@ -403,7 +393,6 @@ fun HomeScreen(
             sizeIdx = sizeIdx,
             themeIdx = themeIdx,
             swipeDown = swipeDown,
-            doubleTapLock = doubleTapLock,
             showInfo = showInfo,
             onSize = {
                 sizeIdx = it
@@ -418,16 +407,10 @@ fun HomeScreen(
                 swipeDown = it
                 prefs.swipeDown = it
             },
-            onDoubleTap = { on ->
-                doubleTapLock = on
-                prefs.doubleTapLock = on
-                if (on && GestureService.instance == null) openAccessibility(ctx)
-            },
             onInfo = {
                 showInfo = it
                 prefs.showInfo = it
             },
-            onBadges = { openNotificationAccess(ctx) },
             onBackup = { exportLauncher.launch("homedeck-backup.json") },
             onRestore = { importLauncher.launch(arrayOf("*/*")) },
             onWallpaper = { openWallpaper(ctx) },
@@ -799,22 +782,17 @@ private fun SettingsDialog(
     sizeIdx: Int,
     themeIdx: Int,
     swipeDown: Boolean,
-    doubleTapLock: Boolean,
     showInfo: Boolean,
     onSize: (Int) -> Unit,
     onTheme: (Int) -> Unit,
     onSwipe: (Boolean) -> Unit,
-    onDoubleTap: (Boolean) -> Unit,
     onInfo: (Boolean) -> Unit,
-    onBadges: () -> Unit,
     onBackup: () -> Unit,
     onRestore: () -> Unit,
     onWallpaper: () -> Unit,
     onClose: () -> Unit,
 ) {
     val ctx = LocalContext.current
-    val badgesOn = NotificationManagerCompat.getEnabledListenerPackages(ctx).contains(ctx.packageName)
-    val gesturesOn = GestureService.instance != null
     AlertDialog(
         onDismissRequest = onClose,
         containerColor = Panel,
@@ -845,32 +823,14 @@ private fun SettingsDialog(
 
                 SettingsLabel("Gestures")
                 ToggleRow("Swipe down for notifications", swipeDown, onSwipe)
-                ToggleRow("Double-tap to lock screen", doubleTapLock, onDoubleTap)
-                if ((doubleTapLock || swipeDown) && !gesturesOn) {
-                    Text(
-                        text = "Lock screen needs HomeDeck turned on in Accessibility settings.",
-                        color = Color(0xB3FFF3D6),
-                        fontSize = 12.sp,
-                    )
-                    TextButton(onClick = { openAccessibility(ctx) }) {
-                        Text("Open Accessibility settings", color = Amber)
-                    }
-                }
+                Text(
+                    text = "Pull down at the top of the list. Works on most phones.",
+                    color = Color(0xB3FFF3D6),
+                    fontSize = 12.sp,
+                )
 
                 SettingsLabel("Home info")
                 ToggleRow("Show battery and next event", showInfo, onInfo)
-
-                SettingsLabel("App badges")
-                if (badgesOn) {
-                    Text("Notification badges are on.", color = Cream, fontSize = 14.sp)
-                } else {
-                    Text(
-                        text = "Show unread counts on apps. Needs notification access.",
-                        color = Color(0xB3FFF3D6),
-                        fontSize = 12.sp,
-                    )
-                    TextButton(onClick = onBadges) { Text("Enable badges", color = Amber) }
-                }
 
                 SettingsLabel("Backup")
                 Row {

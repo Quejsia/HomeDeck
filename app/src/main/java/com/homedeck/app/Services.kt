@@ -17,79 +17,7 @@ import android.service.notification.StatusBarNotification
 import android.view.accessibility.AccessibilityEvent
 import android.widget.Toast
 
-/** Lets HomeDeck open the notification shade and lock the screen. Does not read anything. */
-class GestureService : AccessibilityService() {
-    override fun onServiceConnected() {
-        instance = this
-    }
-
-    override fun onUnbind(intent: Intent?): Boolean {
-        instance = null
-        return super.onUnbind(intent)
-    }
-
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
-
-    override fun onInterrupt() {}
-
-    companion object {
-        @Volatile
-        var instance: GestureService? = null
-    }
-}
-
-/** Counts unread notifications per app for the hex badges. Only counts, never stores text. */
-class BadgeService : NotificationListenerService() {
-    override fun onListenerConnected() {
-        refresh()
-    }
-
-    override fun onListenerDisconnected() {
-        BadgeCounts.counts.clear()
-    }
-
-    override fun onNotificationPosted(sbn: StatusBarNotification?) {
-        refresh()
-    }
-
-    override fun onNotificationRemoved(sbn: StatusBarNotification?) {
-        refresh()
-    }
-
-    private fun refresh() {
-        try {
-            val map = HashMap<String, Int>()
-            val active = activeNotifications
-            if (active != null) {
-                for (n in active) {
-                    val summary = (n.notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0
-                    if (n.isOngoing || summary) continue
-                    map[n.packageName] = (map[n.packageName] ?: 0) + 1
-                }
-            }
-            BadgeCounts.counts.clear()
-            BadgeCounts.counts.putAll(map)
-        } catch (ex: Exception) {
-            // service not ready yet
-        }
-    }
-}
-
 private fun newTask(intent: Intent): Intent = intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-
-fun openAccessibility(ctx: Context) {
-    try {
-        ctx.startActivity(newTask(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)))
-    } catch (ex: Exception) {
-    }
-}
-
-fun openNotificationAccess(ctx: Context) {
-    try {
-        ctx.startActivity(newTask(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)))
-    } catch (ex: Exception) {
-    }
-}
 
 fun openWallpaper(ctx: Context) {
     try {
@@ -105,26 +33,11 @@ fun openWallpaper(ctx: Context) {
 }
 
 fun expandNotifications(ctx: Context) {
-    val svc = GestureService.instance
-    if (svc != null) {
-        svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS)
-        return
-    }
     try {
         val bar = ctx.getSystemService("statusbar") ?: return
         bar.javaClass.getMethod("expandNotificationsPanel").invoke(bar)
     } catch (ex: Exception) {
-        // not allowed on this phone; the Accessibility option is the fallback
-    }
-}
-
-fun lockScreen(ctx: Context) {
-    val svc = GestureService.instance
-    if (svc != null && Build.VERSION.SDK_INT >= 28) {
-        svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN)
-    } else {
-        Toast.makeText(ctx, "Turn on HomeDeck in Accessibility settings first", Toast.LENGTH_LONG).show()
-        openAccessibility(ctx)
+        // not allowed on this phone
     }
 }
 
