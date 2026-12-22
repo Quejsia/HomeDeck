@@ -27,6 +27,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.graphicsLayer
+import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
 /** Pointy-top hexagon. */
@@ -53,7 +60,16 @@ fun HexCell(
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     badge: Int = 0,
+    popDelay: Int = -1,
 ) {
+    // popDelay < 0 means no pop-in animation
+    val pop = remember { Animatable(if (popDelay >= 0) 0f else 1f) }
+    LaunchedEffect(Unit) {
+        if (pop.value < 1f) {
+            delay(popDelay.coerceAtLeast(0).toLong())
+            pop.animateTo(1f, tween(260, easing = FastOutSlowInEasing))
+        }
+    }
     val cellHeight = cellWidth * 1.1547f
     Box(
         modifier = Modifier
@@ -64,6 +80,12 @@ fun HexCell(
                 }
             }
             .size(cellWidth, cellHeight)
+            .graphicsLayer {
+                val p = pop.value
+                scaleX = 0.6f + 0.4f * p
+                scaleY = 0.6f + 0.4f * p
+                alpha = p
+            }
             .padding(2.dp)
             .clip(HexShape)
             .background(Brush.verticalGradient(listOf(Amber.copy(alpha = 0.25f), Amber.copy(alpha = 0.1f))))

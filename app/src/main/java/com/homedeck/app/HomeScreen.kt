@@ -3,6 +3,9 @@ package com.homedeck.app
 import android.content.Context
 import android.content.Intent
 import android.Manifest
+import android.app.ActivityOptions
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.widget.Toast
@@ -89,7 +92,12 @@ fun launchApp(ctx: Context, e: AppEntry) {
         .setComponent(e.component)
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
     try {
-        ctx.startActivity(intent)
+        val zoom = if (Prefs(ctx).popIn) {
+            ActivityOptions.makeCustomAnimation(ctx, R.anim.hex_open, R.anim.hex_stay).toBundle()
+        } else {
+            null
+        }
+        ctx.startActivity(intent, zoom)
     } catch (ex: Exception) {
         // app disappeared or is not launchable; ignore
     }
@@ -119,6 +127,7 @@ fun HomeScreen(
     resetTick: Int,
     isDefault: Boolean,
     onSetDefault: () -> Unit,
+    widgets: WidgetController,
 ) {
     val ctx = LocalContext.current
     val prefs = remember { Prefs(ctx) }
@@ -147,6 +156,10 @@ fun HomeScreen(
         if (entry.key in paused) pauseFor = entry else launchApp(ctx, entry)
     }
     var chargeAnim by remember { mutableStateOf(prefs.chargeAnim) }
+    var groupRail by remember { mutableStateOf(prefs.groupRail) }
+    var popIn by remember { mutableStateOf(prefs.popIn) }
+    var showWidgetPicker by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     var startupAnim by remember { mutableStateOf(prefs.startupAnim) }
     var showSplash by remember { mutableStateOf(prefs.startupAnim && !StartupState.splashShown) }
     var showOnboarding by remember { mutableStateOf(!prefs.onboarded) }
@@ -200,6 +213,8 @@ fun HomeScreen(
                 showInfo = prefs.showInfo
                 chargeAnim = prefs.chargeAnim
                 startupAnim = prefs.startupAnim
+                groupRail = prefs.groupRail
+                popIn = prefs.popIn
                 pauseSeconds = prefs.pauseSeconds
                 paused.clear()
                 paused.addAll(prefs.loadPaused())
@@ -317,7 +332,12 @@ fun HomeScreen(
                 else -> 88f
             }
             val cols = maxOf(3, (maxWidth.value / targetW).toInt())
-            val cellW = (maxWidth - 24.dp) / (cols + 0.5f) - 0.2.dp
+            val showWidgets = group == "All" && q.isEmpty()
+            val widgetIds = if (showWidgets) widgets.ids.toList() else emptyList()
+            val railNames = sections.filter { it.second.isNotEmpty() }.map { it.first }
+            val showRail = groupRail && group == "All" && q.isEmpty() && railNames.size > 1
+            val endPad = if (showRail) 30.dp else 12.dp
+            val cellW = (maxWidth - 12.dp - endPad) / (cols + 0.5f) - 0.2.dp
             val cellH = cellW * 1.1547f
 
             LazyColumn(
@@ -327,7 +347,7 @@ fun HomeScreen(
                     .nestedScroll(pullConnection),
                 contentPadding = PaddingValues(
                     start = 12.dp,
-                    end = 12.dp,
+                    end = endPad,
                     bottom = if (dockApps.isEmpty()) 24.dp else 120.dp,
                 ),
             ) {
@@ -341,6 +361,9 @@ fun HomeScreen(
                             onRequestCalendar = { calLauncher.launch(Manifest.permission.READ_CALENDAR) },
                         )
                     }
+                }
+                items(widgetIds.size, key = { "w-${widgetIds[it]}" }) { i ->
+                    WidgetCard(widgets, widgetIds[i])
                 }
                 if (!isDefault) {
                     item(key = "banner") { SetDefaultBanner(onSetDefault) }
@@ -373,7 +396,16 @@ fun HomeScreen(
                 }
 
                 if (!loaded) {
-                    item(key = "loading") { InfoText("Loading apps…") }
+                    item(key = "loading") {
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(48.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            HexLoader(Modifier.size(72.dp))
+                        }
+                    }
                 } else if (sections.all { it.second.isEmpty() }) {
                     item(key = "empty") {
                         InfoText(if (q.isNotEmpty()) "No apps match $q" else "No apps here yet")
@@ -387,13 +419,14 @@ fun HomeScreen(
                         items(rows.size, key = { "r-$name-$it" }) { i ->
                             Column {
                                 Row(Modifier.padding(start = if (i % 2 == 1) cellW / 2f else 0.dp)) {
-                                    rows[i].forEach { e ->
+                                    rows[i].forEachIndexed { column, e ->
                                         HexCell(
                                             entry = e,
                                             label = nameOf(e),
                                             cellWidth = cellW,
                                             onClick = { openApp(e) },
                                             onLongClick = { menuFor = e },
+                                            popDelay = if (popIn) column * 40 else -1,
                                         )
                                     }
                                 }
@@ -404,6 +437,28 @@ fun HomeScreen(
                         }
                     }
                 }
+            }
+
+            if (showRail) {
+                // position of each group header inside the list
+                var position = 3 + widgetIds.size
+                if (showInfo) position += 1
+                if (!isDefault) position += 1
+                val targets = ArrayList<Int>()
+                for ((_, list) in sections) {
+                    if (list.isNotEmpty()) {
+                        targets.add(position)
+                        position += 1 + (list.size + cols - 1) / cols
+                    }
+                }
+                GroupRail(
+                    names = railNames,
+                    onJump = { index ->
+                        val target = targets.getOrNull(index)
+                        if (target != null) scope.launch { listState.scrollToItem(target) }
+                    },
+                    modifier = Modifier.align(Alignment.CenterEnd),
+                )
             }
 
             if (dockApps.isNotEmpty()) {
@@ -418,6 +473,10 @@ fun HomeScreen(
 
         if (showCharge) {
             ChargeOverlay(charge.percent)
+        }
+
+        if (showWidgetPicker) {
+            WidgetPicker(widgets) { showWidgetPicker = false }
         }
 
         pauseFor?.let { entry ->
@@ -463,6 +522,21 @@ fun HomeScreen(
             chargeAnim = chargeAnim,
             startupAnim = startupAnim,
             pauseSeconds = pauseSeconds,
+            widgets = widgets,
+            groupRail = groupRail,
+            popIn = popIn,
+            onGroupRail = {
+                groupRail = it
+                prefs.groupRail = it
+            },
+            onPopIn = {
+                popIn = it
+                prefs.popIn = it
+            },
+            onAddWidget = {
+                showSettings = false
+                showWidgetPicker = true
+            },
             onPauseSeconds = {
                 pauseSeconds = it
                 prefs.pauseSeconds = it
@@ -857,6 +931,12 @@ private fun SettingsDialog(
     showInfo: Boolean,
     chargeAnim: Boolean,
     startupAnim: Boolean,
+    widgets: WidgetController,
+    groupRail: Boolean,
+    popIn: Boolean,
+    onGroupRail: (Boolean) -> Unit,
+    onPopIn: (Boolean) -> Unit,
+    onAddWidget: () -> Unit,
     pauseSeconds: Int,
     onPauseSeconds: (Int) -> Unit,
     onSize: (Int) -> Unit,
@@ -923,6 +1003,24 @@ private fun SettingsDialog(
                 ToggleRow("Charging animation", chargeAnim, onChargeAnim)
                 ToggleRow("Startup animation", startupAnim, onStartupAnim)
                 TextButton(onClick = onReplay) { Text("Replay welcome", color = Amber) }
+
+                SettingsLabel("Widgets")
+                widgets.ids.toList().forEach { id ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = widgets.info(id)?.let { widgets.label(it) } ?: "Widget",
+                            color = Cream,
+                            fontSize = 14.sp,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = { widgets.remove(id) }) { Text("Remove", color = Amber) }
+                    }
+                }
+                TextButton(onClick = onAddWidget) { Text("Add widget", color = Amber) }
+
+                SettingsLabel("Layout")
+                ToggleRow("Group rail on the right", groupRail, onGroupRail)
+                ToggleRow("Hex pop-in animation", popIn, onPopIn)
 
                 SettingsLabel("Launch pause")
                 Text(

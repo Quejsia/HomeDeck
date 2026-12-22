@@ -237,6 +237,14 @@ class Prefs(ctx: Context) {
         sp.edit().putStringSet("paused", HashSet(items)).apply()
     }
 
+    var groupRail: Boolean
+        get() = sp.getBoolean("groupRail", true)
+        set(v) { sp.edit().putBoolean("groupRail", v).apply() }
+
+    var popIn: Boolean
+        get() = sp.getBoolean("popIn", true)
+        set(v) { sp.edit().putBoolean("popIn", v).apply() }
+
     var onboarded: Boolean
         get() = sp.getBoolean("onboarded", false)
         set(v) { sp.edit().putBoolean("onboarded", v).apply() }
@@ -264,6 +272,8 @@ class Prefs(ctx: Context) {
         o.put("showInfo", showInfo)
         o.put("chargeAnim", chargeAnim)
         o.put("startupAnim", startupAnim)
+        o.put("groupRail", groupRail)
+        o.put("popIn", popIn)
         o.put("pauseSeconds", pauseSeconds)
         o.put("paused", JSONArray(loadPaused().toList()))
         return o.toString(2)
@@ -304,6 +314,8 @@ class Prefs(ctx: Context) {
             e.putBoolean("showInfo", o.optBoolean("showInfo", true))
             e.putBoolean("chargeAnim", o.optBoolean("chargeAnim", true))
             e.putBoolean("startupAnim", o.optBoolean("startupAnim", true))
+            e.putBoolean("groupRail", o.optBoolean("groupRail", true))
+            e.putBoolean("popIn", o.optBoolean("popIn", true))
             e.putInt("pauseSeconds", o.optInt("pauseSeconds", 5))
             val paused = HashSet<String>()
             val pArr = o.optJSONArray("paused")

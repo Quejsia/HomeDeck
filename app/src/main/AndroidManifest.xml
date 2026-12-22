@@ -11,6 +11,9 @@
             <category android:name="android.intent.category.LAUNCHER" />
         </intent>
         <package android:name="com.wallshare.app" />
+        <intent>
+            <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+        </intent>
     </queries>
 
     <application

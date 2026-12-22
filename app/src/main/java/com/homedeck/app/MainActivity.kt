@@ -19,6 +19,7 @@ class MainActivity : ComponentActivity() {
     private var resetTick by mutableIntStateOf(0)
     private var isDefault by mutableStateOf(false)
     private var firstStart = true
+    private lateinit var widgets: WidgetController
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -28,6 +29,7 @@ class MainActivity : ComponentActivity() {
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
         )
+        widgets = WidgetController(this)
         setContent {
             HomeDeckTheme {
                 HomeScreen(
@@ -35,6 +37,7 @@ class MainActivity : ComponentActivity() {
                     resetTick = resetTick,
                     isDefault = isDefault,
                     onSetDefault = { requestDefault() },
+                    widgets = widgets,
                 )
             }
         }
@@ -42,8 +45,21 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        widgets.start()
         isDefault = computeIsDefault()
         if (firstStart) firstStart = false else reload++
+    }
+
+    override fun onStop() {
+        super.onStop()
+        widgets.stop()
+    }
+
+    @Deprecated("Widget setup screens still report back this way")
+    @Suppress("DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        widgets.onResult(requestCode, resultCode)
     }
 
     override fun onNewIntent(intent: Intent) {

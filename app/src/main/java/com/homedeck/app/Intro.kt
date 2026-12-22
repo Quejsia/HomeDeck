@@ -4,7 +4,12 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -99,16 +104,72 @@ private fun HexBloom(progress: Float, modifier: Modifier = Modifier) {
     }
 }
 
+/** Six small hexes in a ring that light up one after another. */
+@Composable
+fun HexLoader(modifier: Modifier = Modifier) {
+    val accent = Amber
+    val transition = rememberInfiniteTransition(label = "loader")
+    val phase by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 6f,
+        animationSpec = infiniteRepeatable(tween(1100, easing = LinearEasing), RepeatMode.Restart),
+        label = "phase",
+    )
+    Canvas(modifier) {
+        val ring = size.minDimension * 0.36f
+        val r = size.minDimension * 0.13f
+        for (i in 0..5) {
+            val a = (PI / 180.0 * (60.0 * i - 90.0)).toFloat()
+            val cx = size.width / 2f + ring * cos(a)
+            val cy = size.height / 2f + ring * sin(a)
+            // how long ago the light passed this hex: 0 = now, towards 1 = long ago
+            val age = ((phase - i + 6f) % 6f) / 6f
+            val glow = 1f - age
+            val rr = r * (0.7f + 0.3f * glow)
+            val path = Path()
+            for (k in 0..5) {
+                val ang = (PI / 180.0 * (60.0 * k - 90.0)).toFloat()
+                val x = cx + rr * cos(ang)
+                val y = cy + rr * sin(ang)
+                if (k == 0) path.moveTo(x, y) else path.lineTo(x, y)
+            }
+            path.close()
+            drawPath(path, accent.copy(alpha = 0.15f + 0.85f * glow * glow))
+        }
+    }
+}
+
+/** A single hex outline that spreads out and fades, once. */
+@Composable
+private fun HexRipple(progress: Float, modifier: Modifier = Modifier) {
+    val accent = Amber
+    Canvas(modifier) {
+        if (progress <= 0f || progress >= 1f) return@Canvas
+        val r = size.minDimension * (0.2f + 0.3f * progress)
+        val path = Path()
+        for (k in 0..5) {
+            val ang = (PI / 180.0 * (60.0 * k - 90.0)).toFloat()
+            val x = size.width / 2f + r * cos(ang)
+            val y = size.height / 2f + r * sin(ang)
+            if (k == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        }
+        path.close()
+        drawPath(path, accent.copy(alpha = 1f - progress), style = Stroke(width = 3.dp.toPx()))
+    }
+}
+
 /** Boot-style splash: the hive builds itself, the name fades in, then the home screen appears. */
 @Composable
 fun StartupSplash(onFinished: () -> Unit) {
     val progress = remember { Animatable(0f) }
     val textAlpha = remember { Animatable(0f) }
     val fade = remember { Animatable(1f) }
+    val ripple = remember { Animatable(0f) }
     LaunchedEffect(Unit) {
         progress.animateTo(1f, tween(1100, easing = LinearOutSlowInEasing))
-        textAlpha.animateTo(1f, tween(350))
-        delay(350)
+        ripple.animateTo(1f, tween(450, easing = LinearOutSlowInEasing))
+        textAlpha.animateTo(1f, tween(300))
+        delay(500)
         fade.animateTo(0f, tween(300))
         onFinished()
     }
@@ -121,7 +182,10 @@ fun StartupSplash(onFinished: () -> Unit) {
         contentAlignment = Alignment.Center,
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            HexBloom(progress.value, Modifier.size(220.dp))
+            Box(contentAlignment = Alignment.Center) {
+                HexRipple(ripple.value, Modifier.size(300.dp))
+                HexBloom(progress.value, Modifier.size(220.dp))
+            }
             Spacer(Modifier.height(20.dp))
             Text(
                 text = "HomeDeck",
@@ -130,6 +194,12 @@ fun StartupSplash(onFinished: () -> Unit) {
                 fontWeight = FontWeight.Light,
                 letterSpacing = 6.sp,
                 modifier = Modifier.graphicsLayer { alpha = textAlpha.value },
+            )
+            Spacer(Modifier.height(36.dp))
+            HexLoader(
+                Modifier
+                    .size(56.dp)
+                    .graphicsLayer { alpha = textAlpha.value },
             )
         }
     }
