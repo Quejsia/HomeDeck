@@ -159,6 +159,7 @@ fun HomeScreen(
     var groupRail by remember { mutableStateOf(prefs.groupRail) }
     var popIn by remember { mutableStateOf(prefs.popIn) }
     var showWidgetPicker by remember { mutableStateOf(false) }
+    var letter by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     var startupAnim by remember { mutableStateOf(prefs.startupAnim) }
     var showSplash by remember { mutableStateOf(prefs.startupAnim && !StartupState.splashShown) }
@@ -258,6 +259,7 @@ fun HomeScreen(
     }
 
     LaunchedEffect(reload) {
+        letter = null
         val fresh = loadApps(ctx)
         if (fresh.isNotEmpty() || apps.isEmpty()) apps = fresh
         loaded = true
@@ -270,6 +272,7 @@ fun HomeScreen(
             renameFor = null
             moveFor = null
             pauseFor = null
+            letter = null
             listState.scrollToItem(0)
         }
     }
@@ -280,7 +283,8 @@ fun HomeScreen(
     LaunchedEffect(hiddenCount) {
         if (group == "Hidden" && hiddenCount == 0) group = "All"
     }
-    BackHandler(enabled = query.isNotEmpty() || group != "All") {
+    BackHandler(enabled = query.isNotEmpty() || group != "All" || letter != null) {
+        letter = null
         query = ""
         group = "All"
     }
@@ -290,6 +294,10 @@ fun HomeScreen(
     val sections: List<Pair<String, List<AppEntry>>> = when {
         q.isNotEmpty() -> listOf(
             "Results" to visible.filter { nameOf(it).contains(q, ignoreCase = true) }
+                .sortedBy { nameOf(it).lowercase() }
+        )
+        letter != null -> listOf(
+            (letter ?: "") to visible.filter { initialOf(nameOf(it)) == letter }
                 .sortedBy { nameOf(it).lowercase() }
         )
         group == "Hidden" -> listOf(
@@ -332,11 +340,12 @@ fun HomeScreen(
                 else -> 88f
             }
             val cols = maxOf(3, (maxWidth.value / targetW).toInt())
-            val showWidgets = group == "All" && q.isEmpty()
+            val showWidgets = group == "All" && q.isEmpty() && letter == null
             val widgetIds = if (showWidgets) widgets.ids.toList() else emptyList()
-            val railNames = sections.filter { it.second.isNotEmpty() }.map { it.first }
-            val showRail = groupRail && group == "All" && q.isEmpty() && railNames.size > 1
-            val endPad = if (showRail) 30.dp else 12.dp
+            val railLetters = listOf(RAIL_ALL) +
+                visible.map { initialOf(nameOf(it)) }.distinct().sorted()
+            val showRail = groupRail && q.isEmpty() && visible.isNotEmpty()
+            val endPad = if (showRail) 34.dp else 12.dp
             val cellW = (maxWidth - 12.dp - endPad) / (cols + 0.5f) - 0.2.dp
             val cellH = cellW * 1.1547f
 
@@ -351,6 +360,7 @@ fun HomeScreen(
                     bottom = if (dockApps.isEmpty()) 24.dp else 120.dp,
                 ),
             ) {
+                if (letter == null) {
                 item(key = "clock") { ClockCard(charge.percent, charge.charging) }
                 if (showInfo) {
                     item(key = "info") {
@@ -393,6 +403,10 @@ fun HomeScreen(
                             }
                         },
                     )
+                }
+
+                } else {
+                    item(key = "letter-space") { Spacer(Modifier.height(150.dp)) }
                 }
 
                 if (!loaded) {
@@ -440,22 +454,12 @@ fun HomeScreen(
             }
 
             if (showRail) {
-                // position of each group header inside the list
-                var position = 3 + widgetIds.size
-                if (showInfo) position += 1
-                if (!isDefault) position += 1
-                val targets = ArrayList<Int>()
-                for ((_, list) in sections) {
-                    if (list.isNotEmpty()) {
-                        targets.add(position)
-                        position += 1 + (list.size + cols - 1) / cols
-                    }
-                }
-                GroupRail(
-                    names = railNames,
-                    onJump = { index ->
-                        val target = targets.getOrNull(index)
-                        if (target != null) scope.launch { listState.scrollToItem(target) }
+                WaveRail(
+                    letters = railLetters,
+                    onPick = { picked ->
+                        group = "All"
+                        letter = if (picked == RAIL_ALL) null else picked
+                        scope.launch { listState.scrollToItem(0) }
                     },
                     modifier = Modifier.align(Alignment.CenterEnd),
                 )
@@ -1019,7 +1023,7 @@ private fun SettingsDialog(
                 TextButton(onClick = onAddWidget) { Text("Add widget", color = Amber) }
 
                 SettingsLabel("Layout")
-                ToggleRow("Group rail on the right", groupRail, onGroupRail)
+                ToggleRow("A to Z wave rail", groupRail, onGroupRail)
                 ToggleRow("Hex pop-in animation", popIn, onPopIn)
 
                 SettingsLabel("Launch pause")
