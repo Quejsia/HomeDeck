@@ -2,6 +2,9 @@ package com.homedeck.app
 
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
+import android.graphics.drawable.Drawable
+import android.util.LruCache
 import android.content.pm.ApplicationInfo
 import android.content.pm.LauncherApps
 import android.os.Process
@@ -82,24 +85,80 @@ fun autoGroup(pkg: String, label: String, ai: ApplicationInfo): String {
     }
 }
 
-suspend fun loadApps(ctx: Context): List<AppEntry> = withContext(Dispatchers.Default) {
+private const val ICON_PX = 112
+
+/** Keeps decoded icons between reloads, capped at 10 MB. */
+private val iconCache = object : LruCache<String, ImageBitmap>(10 * 1024 * 1024) {
+    override fun sizeOf(key: String, value: ImageBitmap): Int = value.width * value.height * 4
+}
+
+private fun cachedIcon(cacheKey: String, load: () -> Drawable): ImageBitmap {
+    iconCache.get(cacheKey)?.let { return it }
+    val bitmap = load().toBitmap(ICON_PX, ICON_PX).asImageBitmap()
+    iconCache.put(cacheKey, bitmap)
+    return bitmap
+}
+
+private fun entryOf(
+    component: ComponentName,
+    label: String,
+    info: ApplicationInfo,
+    icon: () -> Drawable,
+): AppEntry {
+    val key = component.flattenToString()
+    return AppEntry(
+        key = key,
+        component = component,
+        pkg = component.packageName,
+        label = label,
+        // sourceDir changes when an app updates, so a new icon is picked up
+        icon = cachedIcon(key + "|" + info.sourceDir, icon),
+        group = autoGroup(component.packageName, label, info),
+    )
+}
+
+private fun fromLauncherApps(ctx: Context): List<AppEntry> {
     val launcherApps = ctx.getSystemService(Context.LAUNCHER_APPS_SERVICE) as LauncherApps
-    launcherApps.getActivityList(null, Process.myUserHandle())
-        .filter { it.componentName.packageName != ctx.packageName }
-        .map { info ->
-            val pkg = info.componentName.packageName
-            val label = info.label?.toString() ?: pkg
-            val bitmap = info.getBadgedIcon(0).toBitmap(144, 144)
-            AppEntry(
-                key = info.componentName.flattenToString(),
-                component = info.componentName,
-                pkg = pkg,
-                label = label,
-                icon = bitmap.asImageBitmap(),
-                group = autoGroup(pkg, label, info.applicationInfo),
-            )
+    return launcherApps.getActivityList(null, Process.myUserHandle()).mapNotNull { info ->
+        try {
+            val label = info.label?.toString() ?: info.componentName.packageName
+            entryOf(info.componentName, label, info.applicationInfo) { info.getBadgedIcon(0) }
+        } catch (ex: Exception) {
+            null // one broken app must not take down the home screen
         }
-        .sortedBy { it.label.lowercase() }
+    }
+}
+
+/** Second way to list apps, used if the launcher service throws. */
+@Suppress("DEPRECATION")
+private fun fromPackageManager(ctx: Context): List<AppEntry> {
+    val pm = ctx.packageManager
+    val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+    return pm.queryIntentActivities(intent, 0).mapNotNull { r ->
+        try {
+            val a = r.activityInfo
+            val component = ComponentName(a.packageName, a.name)
+            entryOf(component, r.loadLabel(pm).toString(), a.applicationInfo) { r.loadIcon(pm) }
+        } catch (ex: Exception) {
+            null
+        }
+    }
+}
+
+suspend fun loadApps(ctx: Context): List<AppEntry> = withContext(Dispatchers.Default) {
+    var list: List<AppEntry> = try {
+        fromLauncherApps(ctx)
+    } catch (ex: Exception) {
+        emptyList()
+    }
+    if (list.isEmpty()) {
+        list = try {
+            fromPackageManager(ctx)
+        } catch (ex: Exception) {
+            emptyList()
+        }
+    }
+    list.filter { it.pkg != ctx.packageName }.sortedBy { it.label.lowercase() }
 }
 
 class Prefs(ctx: Context) {
@@ -165,6 +224,19 @@ class Prefs(ctx: Context) {
         get() = sp.getBoolean("showInfo", true)
         set(v) { sp.edit().putBoolean("showInfo", v).apply() }
 
+    var pauseSeconds: Int
+        get() = sp.getInt("pauseSeconds", 5)
+        set(v) { sp.edit().putInt("pauseSeconds", v).apply() }
+
+    fun loadPaused(): Set<String> {
+        val saved = sp.getStringSet("paused", null) ?: return emptySet()
+        return saved.toSet()
+    }
+
+    fun savePaused(items: Set<String>) {
+        sp.edit().putStringSet("paused", HashSet(items)).apply()
+    }
+
     var onboarded: Boolean
         get() = sp.getBoolean("onboarded", false)
         set(v) { sp.edit().putBoolean("onboarded", v).apply() }
@@ -192,6 +264,8 @@ class Prefs(ctx: Context) {
         o.put("showInfo", showInfo)
         o.put("chargeAnim", chargeAnim)
         o.put("startupAnim", startupAnim)
+        o.put("pauseSeconds", pauseSeconds)
+        o.put("paused", JSONArray(loadPaused().toList()))
         return o.toString(2)
     }
 
@@ -230,6 +304,13 @@ class Prefs(ctx: Context) {
             e.putBoolean("showInfo", o.optBoolean("showInfo", true))
             e.putBoolean("chargeAnim", o.optBoolean("chargeAnim", true))
             e.putBoolean("startupAnim", o.optBoolean("startupAnim", true))
+            e.putInt("pauseSeconds", o.optInt("pauseSeconds", 5))
+            val paused = HashSet<String>()
+            val pArr = o.optJSONArray("paused")
+            if (pArr != null) {
+                for (i in 0 until pArr.length()) paused.add(pArr.getString(i))
+            }
+            e.putStringSet("paused", paused)
             e.apply()
             true
         } catch (ex: Exception) {

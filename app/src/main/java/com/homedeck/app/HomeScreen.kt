@@ -140,6 +140,12 @@ fun HomeScreen(
     var swipeDown by remember { mutableStateOf(prefs.swipeDown) }
     var showInfo by remember { mutableStateOf(prefs.showInfo) }
     var showSettings by remember { mutableStateOf(false) }
+    val paused = remember { mutableStateListOf<String>().apply { addAll(prefs.loadPaused()) } }
+    var pauseSeconds by remember { mutableIntStateOf(prefs.pauseSeconds) }
+    var pauseFor by remember { mutableStateOf<AppEntry?>(null) }
+    val openApp: (AppEntry) -> Unit = { entry ->
+        if (entry.key in paused) pauseFor = entry else launchApp(ctx, entry)
+    }
     var chargeAnim by remember { mutableStateOf(prefs.chargeAnim) }
     var startupAnim by remember { mutableStateOf(prefs.startupAnim) }
     var showSplash by remember { mutableStateOf(prefs.startupAnim && !StartupState.splashShown) }
@@ -194,6 +200,9 @@ fun HomeScreen(
                 showInfo = prefs.showInfo
                 chargeAnim = prefs.chargeAnim
                 startupAnim = prefs.startupAnim
+                pauseSeconds = prefs.pauseSeconds
+                paused.clear()
+                paused.addAll(prefs.loadPaused())
                 Toast.makeText(ctx, "Backup restored", Toast.LENGTH_SHORT).show()
             } else {
                 Toast.makeText(ctx, "That is not a HomeDeck backup", Toast.LENGTH_SHORT).show()
@@ -234,7 +243,8 @@ fun HomeScreen(
     }
 
     LaunchedEffect(reload) {
-        apps = loadApps(ctx)
+        val fresh = loadApps(ctx)
+        if (fresh.isNotEmpty() || apps.isEmpty()) apps = fresh
         loaded = true
     }
     LaunchedEffect(resetTick) {
@@ -244,6 +254,7 @@ fun HomeScreen(
             menuFor = null
             renameFor = null
             moveFor = null
+            pauseFor = null
             listState.scrollToItem(0)
         }
     }
@@ -340,7 +351,7 @@ fun HomeScreen(
                         onChange = { query = it },
                         onSubmit = {
                             firstHit?.let {
-                                launchApp(ctx, it)
+                                openApp(it)
                                 query = ""
                             }
                         },
@@ -381,7 +392,7 @@ fun HomeScreen(
                                             entry = e,
                                             label = nameOf(e),
                                             cellWidth = cellW,
-                                            onClick = { launchApp(ctx, e) },
+                                            onClick = { openApp(e) },
                                             onLongClick = { menuFor = e },
                                         )
                                     }
@@ -398,7 +409,7 @@ fun HomeScreen(
             if (dockApps.isNotEmpty()) {
                 DockBar(
                     apps = dockApps,
-                    onClick = { launchApp(ctx, it) },
+                    onClick = { openApp(it) },
                     onLongClick = { menuFor = it },
                     modifier = Modifier.align(Alignment.BottomCenter),
                 )
@@ -407,6 +418,19 @@ fun HomeScreen(
 
         if (showCharge) {
             ChargeOverlay(charge.percent)
+        }
+
+        pauseFor?.let { entry ->
+            PauseOverlay(
+                entry = entry,
+                name = nameOf(entry),
+                seconds = pauseSeconds,
+                onOpen = {
+                    pauseFor = null
+                    launchApp(ctx, entry)
+                },
+                onCancel = { pauseFor = null },
+            )
         }
 
         if (showOnboarding && loaded && !showSplash) {
@@ -438,6 +462,11 @@ fun HomeScreen(
             showInfo = showInfo,
             chargeAnim = chargeAnim,
             startupAnim = startupAnim,
+            pauseSeconds = pauseSeconds,
+            onPauseSeconds = {
+                pauseSeconds = it
+                prefs.pauseSeconds = it
+            },
             onSize = {
                 sizeIdx = it
                 prefs.hexSize = it
@@ -485,7 +514,7 @@ fun HomeScreen(
                 Column {
                     MenuRow("Open") {
                         menuFor = null
-                        launchApp(ctx, e)
+                        openApp(e)
                     }
                     MenuRow("Rename") {
                         menuFor = null
@@ -501,6 +530,11 @@ fun HomeScreen(
                             dock.add(e.key)
                         }
                         prefs.saveDock(dock.toList())
+                    }
+                    MenuRow(if (e.key in paused) "Remove launch pause" else "Add launch pause") {
+                        menuFor = null
+                        if (e.key in paused) paused.remove(e.key) else paused.add(e.key)
+                        prefs.savePaused(paused.toSet())
                     }
                     MenuRow("Move to group") {
                         menuFor = null
@@ -823,6 +857,8 @@ private fun SettingsDialog(
     showInfo: Boolean,
     chargeAnim: Boolean,
     startupAnim: Boolean,
+    pauseSeconds: Int,
+    onPauseSeconds: (Int) -> Unit,
     onSize: (Int) -> Unit,
     onTheme: (Int) -> Unit,
     onSwipe: (Boolean) -> Unit,
@@ -887,6 +923,19 @@ private fun SettingsDialog(
                 ToggleRow("Charging animation", chargeAnim, onChargeAnim)
                 ToggleRow("Startup animation", startupAnim, onStartupAnim)
                 TextButton(onClick = onReplay) { Text("Replay welcome", color = Amber) }
+
+                SettingsLabel("Launch pause")
+                Text(
+                    text = "Long-press an app and choose Add launch pause. A short breather shows before it opens.",
+                    color = Color(0xB3FFF3D6),
+                    fontSize = 12.sp,
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(3, 5, 10).forEach { sec ->
+                        PickChip("$sec sec", pauseSeconds == sec) { onPauseSeconds(sec) }
+                    }
+                }
 
                 SettingsLabel("Backup")
                 Row {
